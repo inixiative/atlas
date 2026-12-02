@@ -1,6 +1,6 @@
 {
   "name": "@inixiative/atlas",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "The map of the codebase: @atlas code annotations, a concept registry and a MAP.md that asserts only what is mechanically true, so it cannot drift",
   "type": "module",
   "license": "MIT",

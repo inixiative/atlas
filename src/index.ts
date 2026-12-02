@@ -1,5 +1,6 @@
 // Public API — what a consuming repo's `.atlas/` config imports.
 
+export { type ConceptCentrality, conceptCentrality } from './commands/centrality.ts';
 export type { Graph } from './commands/graph.ts';
 export {
   atlasHookEntry,

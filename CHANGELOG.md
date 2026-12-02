@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+How central a concept is, and what an agent should do about it ([Centrality](README.md#centrality-what-the-repo-leans-on)).
+
+- `conceptCentrality(graph)` and `atlas centrality [--json]` rank concepts by how many other
+  concepts `@uses` them (concepts, not files; ties share a rank) and mark the central ones.
+- The read and grep hooks state each concept's reach as `N consumer(s) via @uses from K
+  concept(s), rank r of n`, counting only files outside the concept, and say once, naming the
+  central concepts shown, to change central code through its existing seam rather than patch
+  around it. Aron, 2026-12-01: for central code, "add guidance to agents to try not to patch them,
+  to treat them more as less throwaway code, and to think deeper about them."
+- One definition of "concept A depends on concept B" (`conceptEdges`), shared by the report's
+  concept graph and centrality, so the two can't disagree.
+
 ## 0.5.1
 
 - `@inixiative/json-rules` ^4.2.0 (was ^3.23): atlas reads `check` only, so nothing changes for callers; consumers no longer install a second json-rules for atlas (Aron 2026-11-18: "Atlas should still just use the latest").
