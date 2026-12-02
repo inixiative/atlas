@@ -72,6 +72,15 @@ describe('runCli', () => {
     expect(JSON.parse(out).conceptToFiles['feature:billing']).toBeDefined();
   });
 
+  test('centrality --json ranks concepts by consuming concepts', async () => {
+    const { code, out } = await runCli(['centrality', '--json'], { cwd: MINI });
+    expect(code).toBe(0);
+    const ranked = JSON.parse(out) as { concept: string; rank: number; conceptCount: number }[];
+    expect(ranked[0]?.rank).toBe(1);
+    expect(ranked.every((e) => e.conceptCount === ranked.length)).toBe(true);
+    expect(ranked.map((e) => e.rank)).toEqual([...ranked.map((e) => e.rank)].sort((x, y) => x - y));
+  });
+
   test('query with flags filters by axis', async () => {
     const { code, out } = await runCli(
       ['query', '--kind', 'controller', '--partOf', 'feature:billing'],

@@ -210,7 +210,10 @@ The map only helps if the agent looks at it. `atlas hook read` and `atlas hook g
 front of the agent without asking: when it reads a file, it sees which concepts the file is part
 of, how many sibling files and `@uses` consumers each concept has, and the file's own `@uses`.
 Agents under-weight small primitives because they can't see how much relies on them; the
-consumer count is that reach, stated as a fact.
+consumer count is that reach, stated as a fact. It is counted twice: in files, and in the
+**concepts** those files belong to, with the concept's rank in the repo
+([centrality](#centrality-what-the-repo-leans-on)). A central concept gets one more line telling
+the agent to change it through its existing seam rather than patch around it.
 
 ```
 atlas neighbourhood of src/test/factories/userFactory.ts:
@@ -280,6 +283,37 @@ How they behave:
   `renderConceptMatches(graph, pattern)` return plain text; `runClaudeCodeHook` is the Claude Code
   adapter (stdin JSON in, `hookSpecificOutput.additionalContext` out). Another harness needs only
   its own adapter.
+
+## Centrality: what the repo leans on
+
+`atlas centrality` ranks every concept by how many **other concepts** `@uses` it. Concepts, not
+files: twenty files of one feature using a primitive is one dependent, twenty features using it is
+twenty. Ties share a rank.
+
+```
+rank  concepts  files  concept (consuming concepts / consumer files via @uses)
+   1        18     70  infrastructure:prisma  ← central
+   2        14     60  feature:fanUsers  ← central
+   2        14     33  infrastructure:redis  ← central
+```
+
+**Central** means the top quarter by rank (`CENTRAL_SHARE`), with at least two consuming concepts
+(`MIN_CENTRAL_CONSUMING_CONCEPTS`, so a small repo's most-used concept isn't called central on one
+consumer). It is a rank within the repo, not a fixed count, because repos differ in size.
+
+Central code is load-bearing: a patch or a one-caller special case there reaches every concept that
+uses it. So the read and grep hooks say so where the agent is looking, under the concept's line:
+
+```
+primitive:db — 1 other file(s), 5 consumer(s) via @uses from 4 concept(s), rank 1 of 9; …
+  load-bearing: one of the most-used concepts in this repo. Change it through its existing seam, not with a patch around it or a special case for one caller, and talk a change to what it means through before building it.
+```
+
+Claude Code reads a file before it edits it, so this reaches every edit with no extra hook.
+`--json` (and `conceptCentrality(graph)` from the package) gives each concept's member and consumer
+files, consuming concepts, dependencies, rank and whether it is central. Like every count atlas
+gives, it is only as good as the `@uses` lines it reads ([`@uses` is never
+auto-stamped](#uses-is-never-auto-stamped)).
 
 ## Thesaurus
 

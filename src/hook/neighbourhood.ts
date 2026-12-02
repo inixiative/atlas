@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
+import { type ConceptCentrality, conceptCentrality } from '../commands/centrality.ts';
 import type { Graph } from '../commands/graph.ts';
 
 // The harness-agnostic core of the read/grep hooks: path in, text out. Adapters
@@ -31,6 +32,22 @@ export const findAtlasRoot = (absolutePath: string): AtlasLocation | undefined =
     dir = parent;
   }
 };
+
+// What the agent should do with a central concept, said once under its line.
+export const LOAD_BEARING_GUIDANCE =
+  'load-bearing: one of the most-used concepts in this repo. Change it through its existing seam, not with a patch around it or a special case for one caller, and talk a change to what it means through before building it.';
+
+const centralityByConcept = (graph: Graph): Map<string, ConceptCentrality> =>
+  new Map(conceptCentrality(graph).map((entry) => [entry.concept, entry]));
+
+// `, 4 consumer(s) via @uses from 3 concept(s), rank 2 of 40`, or nothing when no file uses it.
+const reachOf = (entry: ConceptCentrality | undefined): string =>
+  entry && entry.consumerFiles > 0
+    ? `, ${entry.consumerFiles} consumer(s) via @uses from ${entry.consumingConcepts.length} concept(s), rank ${entry.rank} of ${entry.conceptCount}`
+    : '';
+
+const guidanceFor = (entry: ConceptCentrality | undefined): string[] =>
+  entry?.central ? [`  ${LOAD_BEARING_GUIDANCE}`] : [];
 
 const plural = (word: string): string => {
   if (/[^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
@@ -66,14 +83,16 @@ export const renderNeighbourhood = (
 ): string | undefined => {
   const membership = graph.fileToConcepts[relPath];
   if (!membership) return undefined;
+  const centrality = centralityByConcept(graph);
   const partOfBlocks = membership.partOf.map((concept) => {
     const siblings = (graph.conceptToFiles[concept] ?? []).filter((file) => file !== relPath);
     const sample = siblings.slice(0, SIBLING_SAMPLE).map((file) => `  ${file}`);
     const more =
       siblings.length > SIBLING_SAMPLE ? [`  … ${siblings.length - SIBLING_SAMPLE} more`] : [];
-    const consumers = graph.usesConsumers[concept]?.length ?? 0;
+    const entry = centrality.get(concept);
     return [
-      `${concept} — ${siblings.length} other file(s)${consumers > 0 ? `, ${consumers} consumer(s) via @uses` : ''}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
+      `${concept} — ${siblings.length} other file(s)${reachOf(entry)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
+      ...guidanceFor(entry),
       ...sample,
       ...more,
     ].join('\n');
@@ -222,15 +241,21 @@ const searchesFor = (
   return regex.test(phrase.phrase.trim());
 };
 
-const conceptBlock = (graph: Graph, concept: string, label: string): string => {
+const conceptBlock = (
+  graph: Graph,
+  centrality: Map<string, ConceptCentrality>,
+  concept: string,
+  label: string,
+): string => {
   const files = graph.conceptToFiles[concept] ?? [];
   const sample = files.slice(0, MAX_CONCEPT_FILES).map((file) => `  ${file}`);
   const more =
     files.length > MAX_CONCEPT_FILES ? [`  … ${files.length - MAX_CONCEPT_FILES} more`] : [];
-  const consumers = graph.usesConsumers[concept]?.length ?? 0;
+  const entry = centrality.get(concept);
   const doc = graph.thesaurus[concept]?.doc;
   return [
-    `${concept}${label} — ${files.length} file(s)${consumers > 0 ? `, ${consumers} consumer(s) via @uses` : ''}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
+    `${concept}${label} — ${files.length} file(s)${reachOf(entry)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
+    ...guidanceFor(entry),
     ...(doc ? [`  read: ${doc}`] : []),
     ...sample,
     ...more,
@@ -269,18 +294,20 @@ export const renderConceptMatches = (graph: Graph, pattern: string): string | un
 
   // A broad phrase on many concepts must not crowd out the rest of the answer.
   const thesaurusHits = [...viaThesaurus.entries()].sort(([a], [b]) => a.localeCompare(b));
+  const centrality = centralityByConcept(graph);
   const shown = thesaurusHits.slice(0, MAX_THESAURUS_CONCEPTS);
   const hidden = thesaurusHits.length - shown.length;
   const blocks = [
     ...shown.map(([concept, hits]) =>
       conceptBlock(
         graph,
+        centrality,
         concept,
         ` (thesaurus ${hits.map((phrase) => `"${phrase}"`).join(', ')})`,
       ),
     ),
     ...(hidden > 0 ? [`… ${hidden} more concept(s) via the thesaurus; narrow the pattern`] : []),
-    ...byName.sort().map((concept) => conceptBlock(graph, concept, '')),
+    ...byName.sort().map((concept) => conceptBlock(graph, centrality, concept, '')),
   ];
   if (blocks.length === 0) return undefined;
   const quoted =

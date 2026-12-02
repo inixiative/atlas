@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.6.0
+
+How central a concept is, and what an agent should do about it.
+
+- **`conceptCentrality(graph)`** (exported) and **`atlas centrality [--json]`**: every concept with
+  its member files, its consumer files, the **concepts** those consumers belong to, what its own
+  files depend on, and its **rank** in the repo by consuming concepts (ties share a rank). Counted
+  in concepts, not files: twenty files of one feature using a primitive is one dependent.
+- **Central** is the top quarter by rank (`CENTRAL_SHARE`) with at least two consuming concepts
+  (`MIN_CENTRAL_CONSUMING_CONCEPTS`). A rank, not a fixed count, because repos differ: template's
+  most-used concept has 32 consuming concepts and Zealot's 18, and the top quarter starts near 7 in
+  both.
+- **The read and grep hooks** state each concept's reach as `N consumer(s) via @uses from K
+  concept(s), rank r of n`, and put one line of guidance under a central concept
+  (`LOAD_BEARING_GUIDANCE`): change it through its existing seam, not with a patch around it or a
+  special case for one caller, and talk a change to what it means through before building it.
+  Claude Code reads a file before editing it, so the read hook carries this to every edit; no new
+  hook event. Aron, 2026-12-01: for central code, "add guidance to agents to try not to patch them,
+  to treat them more as less throwaway code, and to think deeper about them."
+- Hook output changed shape (the reach suffix), so a cached graph from 0.5.x is still read: the
+  centrality is derived from it at render time, and the cache format is unchanged.
+
 ## 0.5.1
 
 - `@inixiative/json-rules` ^4.2.0 (was ^3.23): atlas reads `check` only, so nothing changes for callers; consumers no longer install a second json-rules for atlas (Aron 2026-11-18: "Atlas should still just use the latest").
