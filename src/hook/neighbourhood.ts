@@ -33,21 +33,31 @@ export const findAtlasRoot = (absolutePath: string): AtlasLocation | undefined =
   }
 };
 
-// What the agent should do with a central concept, said once under its line.
-export const LOAD_BEARING_GUIDANCE =
-  'load-bearing: one of the most-used concepts in this repo. Change it through its existing seam, not with a patch around it or a special case for one caller, and talk a change to what it means through before building it.';
+// What the agent should do with central code. Said once per hook output, after the concepts.
+export const CENTRAL_CONCEPT_GUIDANCE =
+  'Change central code through its existing seam, not with a patch around it or a special case for one caller, and talk a change to what it means through before building it.';
 
 const centralityByConcept = (graph: Graph): Map<string, ConceptCentrality> =>
   new Map(conceptCentrality(graph).map((entry) => [entry.concept, entry]));
 
-// `, 4 consumer(s) via @uses from 3 concept(s), rank 2 of 40`, or nothing when no file uses it.
-const reachOf = (entry: ConceptCentrality | undefined): string =>
-  entry && entry.consumerFiles > 0
-    ? `, ${entry.consumerFiles} consumer(s) via @uses from ${entry.consumingConcepts.length} concept(s), rank ${entry.rank} of ${entry.conceptCount}`
+// `, 4 consumer(s) via @uses from 3 concept(s), rank 2 of 40`, or nothing when no file outside the
+// concept uses it.
+const reachOf = (centrality: Map<string, ConceptCentrality>, concept: string): string => {
+  const entry = centrality.get(concept);
+  return entry && entry.consumerFiles.length > 0
+    ? `, ${entry.consumerFiles.length} consumer(s) via @uses from ${entry.consumingConcepts.length} concept(s), rank ${entry.rank} of ${centrality.size}`
     : '';
+};
 
-const guidanceFor = (entry: ConceptCentrality | undefined): string[] =>
-  entry?.central ? [`  ${LOAD_BEARING_GUIDANCE}`] : [];
+// One block naming every central concept shown, or none.
+const centralBlock = (centrality: Map<string, ConceptCentrality>, concepts: string[]): string[] => {
+  const central = concepts.filter((concept) => centrality.get(concept)?.central);
+  return central.length > 0
+    ? [
+        `central (among the most-used concepts in this repo): ${central.join(', ')}. ${CENTRAL_CONCEPT_GUIDANCE}`,
+      ]
+    : [];
+};
 
 const plural = (word: string): string => {
   if (/[^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
@@ -89,10 +99,8 @@ export const renderNeighbourhood = (
     const sample = siblings.slice(0, SIBLING_SAMPLE).map((file) => `  ${file}`);
     const more =
       siblings.length > SIBLING_SAMPLE ? [`  … ${siblings.length - SIBLING_SAMPLE} more`] : [];
-    const entry = centrality.get(concept);
     return [
-      `${concept} — ${siblings.length} other file(s)${reachOf(entry)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
-      ...guidanceFor(entry),
+      `${concept} — ${siblings.length} other file(s)${reachOf(centrality, concept)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
       ...sample,
       ...more,
     ].join('\n');
@@ -105,7 +113,12 @@ export const renderNeighbourhood = (
       : [];
   const kinds = kindLines(graph, relPath, membership.partOf, options.kinds ?? REACH_KINDS);
   const kindBlock = kinds.length > 0 ? [kinds.join('\n')] : [];
-  const blocks = [...kindBlock, ...partOfBlocks, ...usesBlock];
+  const blocks = [
+    ...kindBlock,
+    ...partOfBlocks,
+    ...centralBlock(centrality, membership.partOf),
+    ...usesBlock,
+  ];
   if (partOfBlocks.length === 0 && usesBlock.length === 0) return undefined;
   return `atlas neighbourhood of ${relPath}:\n\n${blocks.join('\n\n')}`;
 };
@@ -251,11 +264,9 @@ const conceptBlock = (
   const sample = files.slice(0, MAX_CONCEPT_FILES).map((file) => `  ${file}`);
   const more =
     files.length > MAX_CONCEPT_FILES ? [`  … ${files.length - MAX_CONCEPT_FILES} more`] : [];
-  const entry = centrality.get(concept);
   const doc = graph.thesaurus[concept]?.doc;
   return [
-    `${concept}${label} — ${files.length} file(s)${reachOf(entry)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
-    ...guidanceFor(entry),
+    `${concept}${label} — ${files.length} file(s)${reachOf(centrality, concept)}; \`bunx @inixiative/atlas query --partOf ${concept}\` lists all`,
     ...(doc ? [`  read: ${doc}`] : []),
     ...sample,
     ...more,
@@ -309,6 +320,7 @@ export const renderConceptMatches = (graph: Graph, pattern: string): string | un
     ...(hidden > 0 ? [`… ${hidden} more concept(s) via the thesaurus; narrow the pattern`] : []),
     ...byName.sort().map((concept) => conceptBlock(graph, centrality, concept, '')),
   ];
+  blocks.push(...centralBlock(centrality, [...shown.map(([concept]) => concept), ...byName]));
   if (blocks.length === 0) return undefined;
   const quoted =
     pattern.length > MAX_QUOTED_PATTERN ? `${pattern.slice(0, MAX_QUOTED_PATTERN)}…` : pattern;

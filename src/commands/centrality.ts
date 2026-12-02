@@ -1,52 +1,44 @@
+import { conceptEdges } from './conceptEdges.ts';
 import type { Graph } from './graph.ts';
 
-// The share of a repo's concepts, by rank, that count as central. A rank within the repo, not a
-// fixed count: template's most-used concept has 32 consuming concepts and Zealot's has 18, and the
-// top quarter starts near 7 in both.
+// Central: the top quarter of a repo's concepts by rank, with at least two consuming concepts. A
+// rank, not a fixed count, because repos differ in size (template's most-used concept has 32
+// consuming concepts, Zealot's 18). Ties share a rank, so the quarter can hold more than a quarter
+// of the concepts, and in a repo where many concepts have no consumers they all tie at one rank
+// that may fall inside it: the floor keeps those out. One consuming concept makes a dependency,
+// not a hub.
 export const CENTRAL_SHARE = 0.25;
-
-// And at least this many consuming concepts: one dependent makes a dependency, not a hub. Real
-// repos never reach this floor (their top quarter starts near 7); it keeps a small repo's
-// most-used concept from being called central on a single consumer.
 export const MIN_CENTRAL_CONSUMING_CONCEPTS = 2;
 
-// How much of the repo leans on a concept. Measured in consuming concepts, not files: twenty files
-// of one feature using a primitive is one dependent, twenty features using it is twenty.
+// How much of the repo leans on a concept, counted in concepts, not files: twenty files of one
+// feature using a primitive is one consuming concept, twenty features using it is twenty.
 export type ConceptCentrality = {
   concept: string;
-  members: number; // files that are @partOf it
-  consumerFiles: number; // files that @uses it
-  consumingConcepts: string[]; // the @partOf concepts of those files, itself excluded
-  dependsOn: string[]; // the @uses of its own files, itself excluded
+  consumerFiles: string[]; // files outside it that @uses it (its own files are not its consumers)
+  consumingConcepts: string[]; // concepts with an edge into it (conceptEdges)
+  dependsOn: string[]; // concepts it has an edge into
   rank: number; // 1 is the most consuming concepts; ties share a rank
-  conceptCount: number; // concepts ranked
-  central: boolean; // in the top CENTRAL_SHARE by rank, with MIN_CENTRAL_CONSUMING_CONCEPTS or more
+  central: boolean;
 };
-
-const sortedUnique = (values: string[], without: string): string[] =>
-  [...new Set(values)].filter((value) => value !== without).sort();
 
 // Every concept that has a member or a consumer, most consuming concepts first.
 export const conceptCentrality = (graph: Graph): ConceptCentrality[] => {
-  const concepts = [
+  const consuming: Record<string, string[]> = {};
+  const depending: Record<string, string[]> = {};
+  for (const { source, target } of conceptEdges(graph)) {
+    consuming[target] = [...(consuming[target] ?? []), source];
+    depending[source] = [...(depending[source] ?? []), target];
+  }
+  const measured = [
     ...new Set([...Object.keys(graph.conceptToFiles), ...Object.keys(graph.usesConsumers)]),
-  ];
-  const measured = concepts
+  ]
     .map((concept) => {
-      const members = graph.conceptToFiles[concept] ?? [];
-      const consumers = graph.usesConsumers[concept] ?? [];
+      const members = new Set(graph.conceptToFiles[concept] ?? []);
       return {
         concept,
-        members: members.length,
-        consumerFiles: consumers.length,
-        consumingConcepts: sortedUnique(
-          consumers.flatMap((file) => graph.fileToConcepts[file]?.partOf ?? []),
-          concept,
-        ),
-        dependsOn: sortedUnique(
-          members.flatMap((file) => graph.fileToConcepts[file]?.uses ?? []),
-          concept,
-        ),
+        consumerFiles: (graph.usesConsumers[concept] ?? []).filter((file) => !members.has(file)),
+        consumingConcepts: [...(consuming[concept] ?? [])].sort(),
+        dependsOn: depending[concept] ?? [],
       };
     })
     .sort(
@@ -55,17 +47,14 @@ export const conceptCentrality = (graph: Graph): ConceptCentrality[] => {
         a.concept.localeCompare(b.concept),
     );
 
-  const conceptCount = measured.length;
-  const centralRank = Math.ceil(conceptCount * CENTRAL_SHARE);
+  const centralRank = Math.ceil(measured.length * CENTRAL_SHARE);
   let rank = 0;
   return measured.map((entry, index) => {
-    const previous = measured[index - 1];
-    if (!previous || previous.consumingConcepts.length !== entry.consumingConcepts.length)
+    if (measured[index - 1]?.consumingConcepts.length !== entry.consumingConcepts.length)
       rank = index + 1;
     return {
       ...entry,
       rank,
-      conceptCount,
       central:
         rank <= centralRank && entry.consumingConcepts.length >= MIN_CENTRAL_CONSUMING_CONCEPTS,
     };

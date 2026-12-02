@@ -72,13 +72,20 @@ describe('runCli', () => {
     expect(JSON.parse(out).conceptToFiles['feature:billing']).toBeDefined();
   });
 
-  test('centrality --json ranks concepts by consuming concepts', async () => {
-    const { code, out } = await runCli(['centrality', '--json'], { cwd: MINI });
-    expect(code).toBe(0);
-    const ranked = JSON.parse(out) as { concept: string; rank: number; conceptCount: number }[];
-    expect(ranked[0]?.rank).toBe(1);
-    expect(ranked.every((e) => e.conceptCount === ranked.length)).toBe(true);
-    expect(ranked.map((e) => e.rank)).toEqual([...ranked.map((e) => e.rank)].sort((x, y) => x - y));
+  test('centrality --json ranks concepts; the text output marks central ones', async () => {
+    const root = resolve(import.meta.dir, 'fixtures/centrality');
+    const json = await runCli(['centrality', '--json'], { cwd: root });
+    expect(json.code).toBe(0);
+    const ranked = JSON.parse(json.out) as { concept: string; rank: number; central: boolean }[];
+    expect(ranked.slice(0, 4).map((e) => [e.concept, e.rank, e.central])).toEqual([
+      ['primitive:db', 1, true],
+      ['feature:b', 2, true],
+      ['feature:c', 2, true],
+      ['primitive:cache', 2, true],
+    ]);
+    const text = await runCli(['centrality'], { cwd: root });
+    expect(text.out).toContain('   2         2      4  primitive:cache  ← central');
+    expect(text.out).toContain('   5         1      1  feature:d\n');
   });
 
   test('query with flags filters by axis', async () => {

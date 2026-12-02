@@ -23,8 +23,7 @@ Commands:
   init                  start a .atlas/ here: config.ts with an include list for the languages
                         found, kinds.ts, and an empty concepts.ts
   graph                 reverse indexes: concept → files, file → concepts, doc → concepts
-  centrality            concepts by how many other concepts @uses them, with rank; the top
-                        quarter (two or more consuming concepts) is marked central
+  centrality            concepts ranked by how many other concepts @uses them; central ones marked
   check [targets…]      presence + vocab + reference + thesaurus existence (the CI command);
                         targets (files or folders; . is all) scope it and skip the
                         registry-wide reference checks
@@ -319,7 +318,7 @@ const dispatch = async (
         log('rank  concepts  files  concept (consuming concepts / consumer files via @uses)');
         for (const e of ranked)
           log(
-            `${String(e.rank).padStart(4)}  ${String(e.consumingConcepts.length).padStart(8)}  ${String(e.consumerFiles).padStart(5)}  ${e.concept}${e.central ? '  ← central' : ''}`,
+            `${String(e.rank).padStart(4)}  ${String(e.consumingConcepts.length).padStart(8)}  ${String(e.consumerFiles.length).padStart(5)}  ${e.concept}${e.central ? '  ← central' : ''}`,
           );
       }
       return done(0);
