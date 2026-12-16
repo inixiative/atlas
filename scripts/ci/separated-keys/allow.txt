@@ -1,0 +1,2 @@
+# git ls-files -z emits NUL-terminated paths
+src/fs/walk.ts	raw-nul-separator
