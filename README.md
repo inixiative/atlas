@@ -1,482 +1,308 @@
-# atlas
+# @inixiative/atlas
 
 > One of the [inixiative](https://www.inixiative.com) building blocks. Stop rediscovering what you need to build. See [all the projects](https://github.com/inixiative).
 
-**The map of the codebase.** atlas reads `@atlas` annotations declared at the top of each file,
-validates them against a repo-owned **concept registry**, and generates a `MAP.md` that *cannot drift
-on the structural facts*, because atlas only asserts what is mechanically true (what exists,
-how it connects), never maturity or correctness.
+**A codebase map projected from top-of-file `@atlas` comment blocks, validated against a repo-owned concept registry.** Hand-written architecture docs drift out of date, folder trees force every file into a single hierarchy, and raw `grep` misses conceptual boundaries across languages. `@inixiative/atlas` makes structural facts checkable in CI across any language. MIT licensed.
 
-It's a Biome-shaped tool: a small CLI plus a `.atlas/` config folder. The tool is generic; **your
-repo defines its own vocabulary**, in any language: the block is written in the file's own comment
-syntax, and a file that can't hold a comment is tagged by its path.
+[Full technical reference](./docs/REFERENCE.md) | [Example `.atlas/` config](./examples/atlas-config/) | [CI examples](./examples/ci/)
+
+## Six questions from one annotated tree
+
+Every command reads the repo's `.atlas/` config folder (created by `atlas init`; see [Configure `.atlas/`](#configure-atlas-for-one-repo)) and top-of-file `@atlas` blocks:
+
+| Question | Command | Result |
+| --- | --- | --- |
+| Which files compose a feature or depend on Redis? | `atlas graph` / `atlas query` | Lists which files belong to each named feature or component, which files depend on it, and which ones each doc covers; filters files with `@inixiative/json-rules`. |
+| Where is the high-altitude map of the repo? | `atlas generate` | Deterministic `MAP.md` grouping every named concept with its files, role counts, and dependents. |
+| Which concepts does the rest of the repo depend on most? | `atlas centrality` | Ranks concepts by how many other concepts depend on them, marking concepts in the top quarter that at least 2 other concepts use as central. |
+| Which files have no `@atlas` block, name unknown concepts, or link dead docs? | `atlas check` / `atlas coverage` | CI gate verifying block presence, valid names, live doc links, and coverage floors. |
+| How do I backfill tags from folder rules without overwriting manual dependencies? | `atlas stamp` | Dry-run patcher that fills path-derived tags while leaving manually curated dependencies untouched. |
+| How do coding agents see this map during `Read` and `Grep`? | `atlas setup` / `atlas hook` | Claude Code hooks showing sibling files, how many other concepts depend on this one, central-code warnings, and linked docs. |
+
+## Install
+
+```bash
+bun add -d @inixiative/atlas      # JavaScript/TypeScript repo
+bunx @inixiative/atlas init       # any repo: no package.json or node_modules needed
+```
+
+Requires **Bun `>=1.0.0`** (atlas imports the `.atlas/` TypeScript config files directly). `@inixiative/json-rules` (`^4.14.0`) installs automatically as the sole runtime dependency; there are zero peer dependencies. Imports of `@inixiative/atlas` and `@inixiative/atlas/config` inside `.atlas/**/*.ts` bind automatically to the running atlas binary, so Python, Go, or documentation repos need only Bun installed.
+
+**Untrusted repositories:** running atlas executes `.atlas/**/*.ts`, and Bun applies any `bunfig.toml` `preload` in the working directory before atlas starts. Inspect `.atlas/` first, run from a neutral directory with `--root <repo>` (which targets another directory as the repo root), or use a sandbox.
+
+## Annotate files in any language
+
+Consider a multi-tenant SaaS app with billing, tenancy, authorization, test factories, and Redis. Each source file declares its role and concept edges in a top-of-file `@atlas` comment block written in that language's own comment syntax:
 
 ```ts
+// apps/api/src/modules/billing/controllers/invoiceController.ts
 /**
  * @atlas
  * @kind controller
- * @partOf feature:tenancy
+ * @partOf feature:billing
  * @uses primitive:authz, infrastructure:redis
  */
 ```
 
 ```py
+# workers/reconcile.py
 # @atlas
 # @kind service
-# @partOf feature:signing
+# @partOf feature:billing
+# @uses infrastructure:redis
 ```
 
-## Why
+Four multi-valued, comma-separated axes capture file-level structure:
 
-Hand-maintained maps (FEATURES.md, docs, prose) drift from the code. atlas makes the map a
-*projection* of the code: every file declares traversable **concepts** (what it is, what it's part
-of, what it uses), so the repo is explorable by **concept** instead of by crawling folders.
-"Show me everything that touches caching" becomes one traversal.
+- **`@kind`:** The file's role from the repo's closed role list (30 built-in defaults such as `controller`, `service`, `factory`, `constructor`, `route`). Never an architectural layer (`feature`/`primitive` belong in `@partOf`).
+- **`@partOf`:** Concept(s) this file composes. Concepts are IDs of the form `class:name` (such as `feature:billing`; you choose the classes) or bare tags, registered in `.atlas/concepts.ts`. Multi-membership is normal (`@partOf feature:billing, feature:tenancy`).
+- **`@uses`:** Concept(s) this file depends on outside itself, curated by humans or agents and **never auto-stamped**. Four distinct states: no `@uses` line (uncurated), `@uses none` (curated-empty), `@uses? concept` (proposed, awaiting acceptance), and `@uses concept` (curated).
+- **`@constructs`:** Optional output category for `@kind constructor` factories (for example `@kind constructor` paired with `@constructs middleware` on a `make*()` file; see [Axes and curation states](./docs/REFERENCE.md#axes-and-curation-states)).
 
-The core discipline: **meaning emerges from the intersection of several true edges**, not from one
-hyper-specific label. Keep the vocabulary broad but closed; apply it liberally.
+Adding `pin` to the opener (`@atlas pin`) keeps `atlas stamp --overwrite` (which replaces `@kind`/`@partOf`/`@constructs` with rule output) from rewriting that file.
 
-## Install
-
-```bash
-bun add -d @inixiative/atlas      # a JavaScript/TypeScript repo
-bunx @inixiative/atlas init       # any repo: no package.json or node_modules needed
-```
-
-atlas runs on Bun (it imports your `.atlas/*.ts` config directly). The config's own
-`@inixiative/atlas` imports (in any file under `.atlas/`) are bound to the atlas that is running,
-so a Python, Go or docs repo needs nothing installed besides Bun.
-
-**A repo you don't trust.** Running atlas runs that repo's code: it imports `.atlas/**/*.ts`, and
-Bun applies the `bunfig.toml` of the directory you run it from (a `preload` there runs first).
-Read `.atlas/` before running atlas on such a repo, run it from a neutral directory with
-`--root <repo>`, or use a sandbox. atlas itself can't block a preload; Bun runs it before atlas
-starts.
-
-## Any language
-
-atlas reads one table of comment styles, grouped by how a language writes a comment, and
-`check`, `stamp`, `graph` and the hooks all use it:
+Atlas maps 8 comment styles across one table shared by `check`, `stamp`, `graph`, and the hooks:
 
 | Style | Block | Files |
-|---|---|---|
-| `c` | `/* … */` (JS/TS: `/** … */`) | `.ts` `.tsx` `.mts` `.cts` `.js` `.jsx` `.mjs` `.cjs` `.go` `.java` `.kt` `.kts` `.rs` `.c` `.h` `.cc` `.cpp` `.hpp` `.cs` `.swift` `.scala` `.dart` `.groovy` `.proto` `.css` `.scss` `.less` `.php` |
-| `html` | `<!-- … -->` | `.md` `.markdown` `.html` `.htm` `.xml` `.vue` `.svelte` |
-| `mdx` | `{/* … */}` | `.mdx` |
+| --- | --- | --- |
+| `c` | `/* ... */` (JS/TS: `/** ... */`) | `.ts` `.tsx` `.mts` `.cts` `.js` `.jsx` `.mjs` `.cjs` `.go` `.java` `.kt` `.kts` `.rs` `.c` `.h` `.cc` `.cpp` `.hpp` `.cs` `.swift` `.scala` `.dart` `.groovy` `.proto` `.css` `.scss` `.less` `.php` |
+| `html` | `<!-- ... -->` | `.md` `.markdown` `.html` `.htm` `.xml` `.vue` `.svelte` |
+| `mdx` | `{/* ... */}` | `.mdx` |
 | `hash` | `# ` lines | `.py` `.pyi` `.rb` `.sh` `.bash` `.zsh` `.fish` `.yaml` `.yml` `.toml` `.ex` `.exs` `.r` `.pl` `.pm` `.tf` `.nix` `.cmake` `.ps1` `.dockerfile` `Dockerfile` `Containerfile` `Makefile` `GNUmakefile` `Gemfile` `Rakefile` `Justfile` `Procfile` |
 | `slash` | `// ` lines | `.zig` |
 | `dash` | `-- ` lines | `.sql` `.lua` `.hs` `.elm` |
 | `semicolon` | `;; ` lines | `.clj` `.cljs` `.cljc` `.edn` `.lisp` `.el` `.scm` `.rkt` |
 | `dotdot` | `.. ` lines | `.rst` |
 
-Add files to a style in `.atlas/config.ts`: `comments: { hash: ['.nix', 'Tiltfile'] }` (`.ext` or
-an exact file name; listing one under another style moves it there).
+Fresh blocks insert below preambles (shebangs, YAML front matter, Go build constraints, `<?php`, XML prologs, CSS `@charset`). See [Languages, placement, and file walking](./docs/REFERENCE.md#languages-placement-and-file-walking) for files with no comment syntax (such as `.json`), tagged only by matching stamp rules, plus encoding preservation, `git ls-files` discovery, and string-literal limits.
 
-- **Line styles** (`#`, `//`, `--`, `;;`, `..`): the block is the `@atlas` line plus the
-  `@kind`/`@partOf`/`@uses`/`@constructs` lines right after it (repeated prefixes like `;;` and
-  `##` read as one; an empty comment line between them is bridged). Any other line ends it, so a
-  prose comment or a doc tag next to the block (LuaLS `---@class`, YARD `# @deprecated`) is never
-  part of it and never rewritten.
-- **Placement.** A fresh block goes at the top, below what must stay first: a shebang (not Rust's
-  `#![…]`), an Emacs `-*- … -*-` line, Python's or Ruby's encoding line, Go build constraints,
-  Dockerfile parser directives, Markdown front matter, an XML prolog, `<?php`, CSS `@charset`. Language rules on
-  top of the style:
-  - the C family writes plain `/* */`, because `/**` is a doc comment in Rust (an error before
-    `//!`), C#, Dart, Java and Go; JS/TS keep `/**`;
-  - Go and reST get a blank line after the block (in Go a comment touching `package` becomes the
-    package doc; reST ends a comment only at a blank line);
-  - a PHP file gets a block only below `<?php`; one that starts as HTML is left alone.
-- **Stamp never hides a block.** A file with an `@atlas` comment atlas can't read (a block a
-  formatter collapsed onto one line) gets no second block; `stamp` lists it, and any file it
-  can't place a block in, for a hand fix. A one-line opener (`<!-- @atlas -->`, `/** @atlas */`)
-  is filled in place.
-- **No comment syntax** (`.json`, `.txt`, `.csv`, images): the file is never edited. The stamp
-  rules that match its path are its tags (`@kind`/`@partOf`; such a file has no `@uses`), and it
-  appears in the graph and the hooks like any other. `coverage` counts these files as "tagged by
-  path".
-- **Which files.** With `include` unset, atlas considers every file in a known comment style
-  plus every file a stamp rule tags by path. Files come from git (tracked, plus untracked files not
-  in `.gitignore`), so generated output and nested worktrees stay out. Outside a git work tree
-  every file is listed, and so is a root the enclosing repo ignores; any other git failure is an
-  error. Dot-directories are walked (`.github/`, `.claude/`); `.git`, `.atlas` (at any depth),
-  `node_modules` and `dist` never are, and neither are submodules, symlinks, atlas's own outputs
-  (`MAP.md` at the root; `COVERAGE.md` and `atlas.html` at any depth, wherever `report --out`
-  put them) or `pnpm-lock.yaml`. A file named like source but
-  holding binary (NUL bytes and not valid UTF-8), or stored as UTF-32 or as UTF-16 without a
-  byte-order mark, is skipped. A UTF-16 file with a byte-order mark is read,
-  and stamping writes a file back in its own encoding (UTF-8, UTF-8 with a byte-order mark,
-  UTF-16). A file whose bytes aren't valid in its encoding (a Windows-1252 `.ps1`) is read for
-  `check` and `graph`, but `stamp` leaves it alone and lists it under `skipped`: writing it back
-  would corrupt those bytes.
-- **Limits.** atlas reads comments, not the language around them, so an `@atlas` block inside a
-  string (a Python string, a shell heredoc, a JS template literal) reads as the file's block, and
-  `stamp` (`--overwrite` included) rewrites it, which changes that string. Matching ignores case.
+## Configure `.atlas/` for one repo
 
-atlas maps files, not the functions inside them, in every language.
+`atlas init` detects the repo's languages and writes starter files under `.atlas/`: `config.ts`, `kinds.ts` (extending the 30 built-in `DEFAULT_KINDS`), and an empty `concepts.ts`. You can also add an optional `thesaurus.ts` for search phrases.
 
-## Configure
-
-A consuming repo gets a `.atlas/` folder. atlas ships a sensible default `kinds` vocab; the
-repo **owns** its concept registry.
-
-```
-.atlas/
-  config.ts     // stamp rules (path → tags) + ignore + reference resolvers
-  kinds.ts      // @kind vocab — extends atlas's defaults
-  concepts.ts   // the concept registry — repo-OWNED, structure only
-  thesaurus.ts  // optional: per concept, the phrases people search with + its doc (see Thesaurus)
-```
+Declare the billing app's concept registry in `.atlas/concepts.ts`:
 
 ```ts
-// .atlas/concepts.ts — structure only, no status/note. YOU define the concept classes
-// (feature/primitive/…) and the constituent categories (module/package/…).
+// .atlas/concepts.ts
 import type { ConceptRegistry } from '@inixiative/atlas';
 
 export const CONCEPTS: ConceptRegistry = {
+  'feature:billing': { module: ['billing', 'invoicing'], docs: ['BILLING.md'] },
   'feature:tenancy': { module: ['organization', 'space'], docs: ['AUTH.md'] },
-  'infrastructure:redis': { docs: ['REDIS.md'] },
+  'primitive:authz': { package: ['permissions'], docs: ['PERMISSIONS.md'] },
+  'primitive:testFactories': { package: ['testing'], docs: ['TESTING.md'] },
+  'infrastructure:redis': { package: ['redis'], docs: ['REDIS.md'] },
 };
 ```
 
+- **Keys (`class:name` or bare tag):** You choose the class prefixes (`feature`, `primitive`, `infrastructure`) or bare cross-cutting tags (`superadmin`). Atlas derives classes from the prefix before `:`; it hardcodes no layer list.
+- **Constituent lists (`module`, `package`):** Consumer-defined categories that map folder names to concepts during stamping. One folder can appear under several concepts for multi-`@partOf` membership.
+- **Reference lists (`docs`):** In-repo doc names checked for file existence by `atlas check` once `config.ts` (next) maps each value to a file path, and inverted by `atlas graph` into `docToConcepts`, an index from each doc name to the concepts that list it (`'BILLING.md' -> ['feature:billing']`).
+
+Next, wire file scopes, stamp rules, and doc resolvers in `.atlas/config.ts`. `defineConfig` returns its argument unchanged; it exists so TypeScript checks the config's shape:
+
 ```ts
-// .atlas/config.ts — stamp rules compose; explicit always wins.
+// .atlas/config.ts
 import { defineConfig, partOfFor } from '@inixiative/atlas/config';
 
 export default defineConfig({
-  include: ['apps/**/*.ts', 'packages/**/*.ts'],
+  include: ['apps/**/*.ts', 'packages/**/*.ts', 'workers/**/*.py', 'apps/billing/package.json'],
   ignore: ['**/*.test.ts', '**/index.ts'],
   stamp: [
-    { include: '**/controllers/**', kind: 'controller' },          // @kind from a structural glob
-    { include: 'apps/api/src/modules/$1/**', partOf: partOfFor('module', '$1') }, // @partOf from a capture
+    { include: '**/controllers/**', kind: 'controller' },
+    { include: '**/factories/**', kind: 'factory' },
+    {
+      include: 'apps/api/src/modules/$1/**',
+      exclude: 'apps/api/src/modules/admin/**',
+      partOf: partOfFor('module', '$1'),
+    },
+    { include: 'packages/$1/**', partOf: partOfFor('package', '$1') },
+    { include: 'apps/billing/package.json', kind: 'config', partOf: 'feature:billing' },
   ],
-  references: { docs: (v) => `docs/${v}` },                         // for reference-existence checks
+  references: {
+    docs: (value) => `docs/${value}`,
+  },
 });
 ```
 
-A complete, commented set you can copy into your repo's `.atlas/` is in
-[`examples/atlas-config/`](./examples/atlas-config/) (`kinds.ts`, `concepts.ts`, `config.ts`,
-`thesaurus.ts`).
+- **`include` / `ignore`:** File globs atlas considers (`include` unset considers every file in a known comment style plus any non-comment file matched by a stamp rule). `ignore` exempts tests, barrels, and generated files. Extend the comment-style table with `comments: { hash: ['Tiltfile'] }`.
+- **`stamp`:** Every matching rule contributes (composition, not first-match-wins). `$1` captures one path segment; `partOfFor('module', '$1')` lazily looks up that segment across every concept's `module` list in `CONCEPTS`. A `$1` segment that matches no concept is reported (never an error) as an unresolved capture by `stamp` and `coverage`. `exclude` skips a nested subtree (`apps/api/src/modules/admin/**`) for that rule.
+- **Non-comment files:** `.json` files have no comment syntax, so matching stamp rules tag `apps/billing/package.json` by path; atlas never edits the file.
+- **`references`:** Maps a registry field (`docs`) to a repo-relative path so `atlas check` verifies each referenced file exists on disk (here `'BILLING.md'` resolves to `docs/BILLING.md`, and the same for `AUTH.md`, `PERMISSIONS.md`, `TESTING.md`, and `REDIS.md`).
 
-## CLI
+See [`.atlas/` configuration reference](./docs/REFERENCE.md#configuration-atlas) and [`examples/atlas-config/`](./examples/atlas-config/) for `kinds.ts`, custom `comments`, and full config examples.
 
-```bash
-atlas init            # start a .atlas/: include list for the languages found, kinds, empty concepts
-atlas graph           # reverse indexes: concept → files, file → concepts, doc → concepts
-atlas check [paths…]  # presence + vocab + reference + thesaurus existence  (the CI command)
-atlas coverage        # unannotated files; @uses curation buckets; unresolved memberships
-atlas generate        # write MAP.md from the annotated tree
-atlas report          # coverage gaps + concept graph → COVERAGE.md (Mermaid) and atlas.html (Cytoscape)
-atlas query [rule]    # files by axis: --kind/--partOf/--uses/--path and/or a json-rules predicate
-atlas stamp [paths…]  # write/refresh @atlas blocks from the rules (the patcher; dry-run by default)
-atlas hook read       # Claude Code PostToolUse hook: the concept neighbourhood of the file just read
-atlas hook grep       # Claude Code PostToolUse hook: the concepts a grep pattern names
-atlas setup           # offer to add both hooks to .claude/settings.json (--yes: no prompt)
-```
+## Stamp, query, and map
 
-Common flags: `--root <dir>`, `--json`, `generate --stdout`, `stamp --write`, `stamp --overwrite`,
-`check --warn-only`, `coverage --min/--ratchet`, `report --out <dir>/--md/--html`.
-
-`atlas query` filters files by their tags. Each flag is a `contains` test on one axis and the flags
-AND together; a [json-rules](https://github.com/inixiative/json-rules) predicate, passed as one JSON
-argument, ANDs with them. Fields are `path`, `kind`, `partOf` and `uses`; an unannotated file has
-empty lists.
+Run the CLI against the billing repo to backfill derivable tags, query across axes, and project `MAP.md`, `COVERAGE.md`, and `atlas.html`:
 
 ```bash
-atlas query --partOf feature:billing --kind controller
-atlas query '{"field":"uses","operator":"contains","value":"infrastructure:redis"}' --json
+# Preview and apply @kind / @partOf from stamp rules (dry-run by default; never touches @uses)
+bunx @inixiative/atlas stamp
+bunx @inixiative/atlas stamp --write
+# --overwrite: replace (not just add) @kind/@partOf/@constructs from rules; keeps @uses; skips @atlas pin files
+bunx @inixiative/atlas stamp apps/api/src/modules/billing --overwrite --write
+
+# Query files by axis flags (ANDed contains tests) and/or a @inixiative/json-rules predicate
+bunx @inixiative/atlas query --partOf feature:billing --kind controller
+bunx @inixiative/atlas query '{"field":"uses","operator":"contains","value":"infrastructure:redis"}' --json
+
+# Project MAP.md, COVERAGE.md (Mermaid pie + concept graph), and atlas.html (Cytoscape.js)
+bunx @inixiative/atlas generate
+bunx @inixiative/atlas report --out docs/reports
 ```
 
-## For AI agents
+In the JSON predicate, `field` is one of `path` (string) or `kind`, `partOf`, `uses` (string arrays); `operator: "contains"` tests array membership (or substring match on `path`), and `value` is the target string.
 
-atlas exists largely so agents stop grab-bagging files and answering from stale labels. Drop this
-line into your agent's system prompt / `CLAUDE.md` / `AGENTS.md` so it finds code by **concept**
-instead of crawling folders:
+## Centrality and AI agent hooks
 
-> This repo is mapped by **atlas**. To find code by concept instead of by filename: read `MAP.md`
-> for the concept overview; run `bunx @inixiative/atlas graph --json` for the reverse indexes (concept → files via
-> `@partOf`, concept → consumers via `@uses`); and read a file's top-of-file `@atlas` block
-> (`@kind` / `@partOf` / `@uses`) before its body. Prefer these over `grep` for "what touches X" /
-> "what's part of Y" questions.
+`atlas centrality` ranks concepts by how many **other concepts** `@uses` them (twenty files in one feature count as one consuming concept, not twenty; a concept's own files never count as consumers; ties share a rank). A concept is marked **central** when it sits in the top quarter by rank (`rank <= Math.ceil(total * 0.25)`, where `total` is the number of ranked concepts: 5 below, so ranks 1 and 2 qualify) and has at least 2 consuming concepts.
 
-Why it helps: the agent gets the high-altitude map without reading the tree, answers "everything
-that touches caching" in **one** `graph --json` call, and learns a file's role/edges from its block
-before opening it. In an A/B test on a repo with a transitive dependency, agents given this line
-used `atlas graph` and solved a "what reaches redis (directly or transitively)" question in ~2 tool
-calls; agents left to `grep` took 2–3× as many and risk missing the transitive edge entirely.
+Alongside `invoiceController.ts` and `reconcile.py` above, add the four remaining annotated files in the billing app:
 
-## Hooks: the neighbourhood on every Read and Grep
+| File | `@kind` | `@partOf` | `@uses` |
+| --- | --- | --- | --- |
+| `apps/api/src/modules/organization/services/orgService.ts` | `service` | `feature:tenancy` | `primitive:authz, infrastructure:redis` |
+| `packages/permissions/src/check.ts` | `service` | `primitive:authz` | `infrastructure:redis` |
+| `packages/testing/src/factories/invoiceFactory.ts` | `factory` | `primitive:testFactories` | `feature:billing` |
+| `packages/redis/src/client.ts` | `client` | `infrastructure:redis` | `none` |
 
-The map only helps if the agent looks at it. `atlas hook read` and `atlas hook grep` put it in
-front of the agent without asking: when it reads a file, it sees which concepts the file is part
-of, how many sibling files and `@uses` consumers each concept has, and the file's own `@uses`.
-Agents under-weight small primitives because they can't see how much relies on them; the
-consumer count is that reach, stated as a fact: in files outside the concept, and in the
-**concepts** those files belong to, with the concept's rank in the repo
-([centrality](#centrality-what-the-repo-leans-on)). When a central concept is shown, one more line
-tells the agent to change central code through its existing seam rather than patch around it.
+Running `bunx @inixiative/atlas centrality` prints:
 
-```
-atlas neighbourhood of src/test/factories/userFactory.ts:
-
-factory, 1 of 2 factories in primitive:testFactories
-
-primitive:testFactories — 2 other file(s), 1 consumer(s) via @uses; `bunx @inixiative/atlas query --partOf primitive:testFactories` lists all
-  src/test/factories/buildFactory.ts
-  src/test/factories/organizationFactory.ts
-
-@uses feature:users — load-bearing dependencies; `bunx @inixiative/atlas query --partOf <concept>` shows what implements each
-```
-
-A file of `@kind factory` or `@kind constructor` also gets a line counting that kind in its
-concept (`REACH_KINDS`). On Grep, the pattern is matched first against the
-[thesaurus](#thesaurus), then its longest identifier against concept names, and the matching
-concepts' files are listed.
-
-Install them with `atlas setup` (asks first; `atlas setup --yes` for scripts and agents). It
-merges two `PostToolUse` entries into `.claude/settings.json`, leaves every other key and hook as it
-was, and adds nothing on a second run. A repo whose `package.json` depends on
-`@inixiative/atlas` runs its own install, as below. Any other repo gets
-`cd "$CLAUDE_PROJECT_DIR" && bunx @inixiative/atlas@<version> hook read || true`,
-pinned to the atlas that wrote it.
-
-```json
-{
-  "hooks": {
-    "PostToolUse": [
-      {
-        "matcher": "Read",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -e \"$CLAUDE_PROJECT_DIR/node_modules/.bin/atlas\" ] && bun \"$CLAUDE_PROJECT_DIR/node_modules/.bin/atlas\" hook read || true",
-            "timeout": 20,
-            "statusMessage": "atlas: concept neighbourhood of this file"
-          }
-        ]
-      },
-      {
-        "matcher": "Grep",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "[ -e \"$CLAUDE_PROJECT_DIR/node_modules/.bin/atlas\" ] && bun \"$CLAUDE_PROJECT_DIR/node_modules/.bin/atlas\" hook grep || true",
-            "timeout": 20,
-            "statusMessage": "atlas: concepts matching this pattern"
-          }
-        ]
-      }
-    ]
-  }
-}
-```
-
-How they behave:
-
-- **Silent on failure.** Bad input, no `.atlas/` above the file, an unannotated file, atlas not
-  installed yet (the command checks for the binary first): no output, exit 0. Set `ATLAS_HOOK_DEBUG=1` to see errors on stderr.
-- **The owning `.atlas/` is the one above the file**, so a file in a worktree maps against that
-  worktree's config even when the session runs from the main checkout.
-- **Cached graph.** The graph is built with atlas's own `analyze` and cached per repo root in the
-  OS temp dir for 10 minutes, keyed by atlas version and rebuilt early when any `.atlas/` file
-  (`thesaurus.ts` included) changes.
-- **Harness-agnostic core.** `renderNeighbourhood(graph, relPath)` and
-  `renderConceptMatches(graph, pattern)` return plain text; `runClaudeCodeHook` is the Claude Code
-  adapter (stdin JSON in, `hookSpecificOutput.additionalContext` out). Another harness needs only
-  its own adapter.
-
-## Centrality: what the repo leans on
-
-`atlas centrality` ranks every concept by how many **other concepts** `@uses` it. Concepts, not
-files: twenty files of one feature using a primitive is one consuming concept, twenty features
-using it is twenty. A concept's own files are not its consumers. Ties share a rank.
-
-```
+```text
 rank  concepts  files  concept (consuming concepts / consumer files via @uses)
-   1        18     70  infrastructure:prisma  ← central
-   2        14     60  feature:fanUsers  ← central
-   2        14     33  infrastructure:redis  ← central
+   1         3      4  infrastructure:redis  ← central
+   2         2      2  primitive:authz  ← central
+   3         1      1  feature:billing
+   4         0      0  feature:tenancy
+   4         0      0  primitive:testFactories
 ```
 
-**Central** means the top quarter by rank, with at least two consuming concepts. It is a rank within
-the repo, not a fixed count, because repos differ in size; the floor keeps concepts with one or no
-consumers out, since ties can put many of them at one rank. A change to central code reaches every
-concept that uses it, so the hooks say so where the agent is looking, once per output:
-
-```
-primitive:db — 1 other file(s), 4 consumer(s) via @uses from 4 concept(s), rank 1 of 9; …
-
-central (among the most-used concepts in this repo): primitive:db. Change central code through its existing seam, not with a patch around it or a special case for one caller, and talk a change to what it means through before building it.
-```
-
-Claude Code reads a file before it edits it, so this reaches every edit with no extra hook.
-`--json`, and `conceptCentrality(graph)` from the package, give each concept's consumer files,
-consuming concepts, what it depends on, its rank and whether it is central.
-
-## Thesaurus
-
-A grep for the job ("seed a user", "lock", "factory") names no concept, so the grep hook used to
-say nothing at exactly the moment an agent was looking for something that already exists. The
-thesaurus sits beside the registry and makes those searches land. Like a book's thesaurus it is
-keyed by the thing, not the word: each concept lists the phrases people search with when they mean
-it, and where its doc is, so a hit also says where to read.
+To put this graph in front of coding agents automatically on every `Read` and `Grep`, add an optional `.atlas/thesaurus.ts` mapping plain search phrases to concepts, then run `atlas setup --yes`:
 
 ```ts
-// .atlas/thesaurus.ts — optional. Keyed by concept id from concepts.ts.
+// .atlas/thesaurus.ts
 import type { Thesaurus } from '@inixiative/atlas';
 
 export const THESAURUS: Thesaurus = {
-  'primitive:testFactories': {
-    phrases: ['seed a user', 'factory', 'fixture'],
-    doc: 'TESTING.md#factories', // optional: a `docs:` value + optional #section
-  },
-  'primitive:mutex': { phrases: ['lock', 'serialize'] }, // doc defaults to the concept's first `docs:`
+  'feature:billing': { phrases: ['charge a customer', 'invoice'] }, // doc defaults to docs/BILLING.md (first docs entry, resolved via references.docs)
+  'primitive:authz': { phrases: ['permission', 'authorize'] },
+  'primitive:testFactories': { phrases: ['seed an invoice', 'factory'], doc: 'TESTING.md#factories' },
+  'infrastructure:redis': { phrases: ['cache', 'lock'] },
 };
 ```
 
-`doc` takes the same value a `docs:` entry in `concepts.ts` does and goes through the same
-`references.docs` resolver (as written when there is none); a `#section` is kept on the end. Leave
-it out and the concept's first `docs:` entry is used, so a doc is never written twice.
+`atlas setup --yes` merges two `PostToolUse` entries into `.claude/settings.json` without overwriting existing hooks. When a repo depends on `@inixiative/atlas`, it wires the local binary; otherwise it pins `bunx @inixiative/atlas@<version>`.
 
-Matching is case-insensitive and on whole words or phrases:
+- **On `Read` (`atlas hook read`):** Prints, in order: a kind count line for `@kind factory` and `@kind constructor` files (`REACH_KINDS`, such as `factory, 1 of 1 factories in primitive:testFactories`); for each `@partOf` concept, how many sibling files it has (up to 12 listed), and, when files outside it `@uses` it, how many files and concepts those are and its centrality rank (such as `rank 3 of 5`); a note once per output when any shown concept is central (telling the agent to change that code through its existing entry point instead of patching around it or adding a special case for one caller, and to talk a change to what it means through before building it); and the file's own `@uses`.
+- **On `Grep` (`atlas hook grep`):** Matches patterns case-insensitively against `.atlas/thesaurus.ts` phrases (splitting camelCase/`snake_case`, ignoring filler words, matching simple English conjugations, or evaluating anchored whole-phrase regexes) and shows up to 8 thesaurus concepts with resolved `read: <doc>` pointers, then also lists concepts whose name matches the pattern's longest identifier (exact, or a prefix either way at `>= 5` characters), skipping any concept the thesaurus pass matched (shown or counted).
+- **Worktree-safe and cached:** Hooks walk up from the read file to find its owning `.atlas/`, cache the graph per root and atlas version for 10 minutes (`GRAPH_CACHE_TTL_MS`), and rebuild immediately when any file under `.atlas/` changes.
 
-- **Words, in order.** One alternative of the pattern spells the phrase in consecutive whole words,
-  compared joined: camelCase and `snake_case` split, `a`/`an`/`the`/`to`/`of`/`for` ignored.
-  `seedUser` and `seed_user` match "seed a user", `acquireLock` matches "lock",
-  `createGitHubClient` matches "github". `unlock`, `lockfile` and `seed|user` (two alternatives)
-  match nothing. Only an unescaped `|`, `(` or `)` separates alternatives.
-- **Conjugations.** Each phrase word also matches its simple English inflections: `-s`, `-es`,
-  `-ing`, `-ed`, `-er`; a final `e` dropped before `-ing`/`-ed`/`-er`; a final consonant after a
-  single vowel doubled (`log` → `logging`, `logger`; `stop` → `stopped`); a consonant + `y` becoming
-  `-ies`/`-ied`. So "lock" matches `locks`, `locking`, `locked`, `locker`; "serialize" matches
-  `serializing`, `serialized`; "factory" matches `factories`. A three-letter word keeps its `e`
-  before `-er`, so "use" matches `using` and `used` but not `user`. It is a suffix rule, not a
-  stemmer, and stays whole-word: `unlocked`, `blocking` and `serializable` don't match. Write
-  phrases in their base form.
-- **The pattern as a regex.** The pattern matches the whole phrase (`seed.*user`, `factor(y|ies)`),
-  provided one of its own literal words of three or more letters starts a word of the phrase, so
-  `.*` matches nothing and `lock|.*` reaches "lock the door" but not "unlock the door". This
-  reading follows regex semantics rather than whole words, and is skipped for patterns over 200
-  characters, nested quantifiers, more than four unbounded quantifiers, and syntax JavaScript can't
-  parse.
+Drop this snippet into `AGENTS.md` or `CLAUDE.md` so agents query by concept directly:
 
-Thesaurus hits are listed first, labelled with the phrase so the agent knows a person made the
-mapping, with a `read:` line pointing at the doc; past eight concepts the rest are counted, not
-listed. Then come the concept-name matches not already shown:
+> This repo is mapped by **atlas**. To find code by concept instead of by filename: read `MAP.md` for the concept overview; run `bunx @inixiative/atlas graph --json` for reverse indexes (`@partOf` members and `@uses` consumers); and read a file's top-of-file `@atlas` block (`@kind` / `@partOf` / `@uses`) before its body. Prefer these over `grep` for "what touches X" or "what is part of Y" questions.
 
-```
-atlas concept(s) matching "seeding.*users?":
+See [Hooks, centrality, and thesaurus](./docs/REFERENCE.md#hooks-centrality-and-thesaurus) for conjugation rules, regex safety limits, and cache configuration.
 
-primitive:testFactories (thesaurus "seed a user") — 3 file(s), 1 consumer(s) via @uses; `bunx @inixiative/atlas query --partOf primitive:testFactories` lists all
-  read: docs/claude/TESTING.md#factories
-  src/test/factories/buildFactory.ts
-  src/test/factories/organizationFactory.ts
-  src/test/factories/userFactory.ts
+## CI rollout and enforcement
+
+`atlas check` verifies **existence and valid vocabulary**, not semantic correctness: every considered file carries an `@atlas` block (or a stamp rule tags its path; an empty block passes `check`, while `atlas report`'s `COVERAGE.md` lists files missing `@kind` or `@partOf`), every `@kind` is in `kinds.ts`, every `@partOf` and `@uses` names a registered concept, every doc reference resolves to a file on disk, and every thesaurus entry is valid. It does not parse language imports or judge whether a `@partOf` claim is true.
+
+Roll out on an existing repo in three steps (copy-paste GitHub Actions workflows and pre-commit scripts live in [`examples/ci/`](./examples/ci/)):
+
+```bash
+# 1. Start warn-only (prints problems, exits 0)
+bunx @inixiative/atlas check --warn-only
+
+# 2. Enforce changed files on PRs (skips registry-wide doc reference checks)
+bunx @inixiative/atlas check apps/api/src/modules/billing/controllers/invoiceController.ts
+
+# 3. Enforce the whole repo, ratchet coverage, and verify MAP.md freshness
+bunx @inixiative/atlas check
+bunx @inixiative/atlas coverage --update-baseline   # commit .atlas/coverage-baseline.json (override path with --baseline <path>)
+bunx @inixiative/atlas coverage --ratchet           # fail if unannotated count rises
+bunx @inixiative/atlas coverage --min 80            # or require a percentage floor
+bunx @inixiative/atlas generate && git diff --exit-code MAP.md
 ```
 
-`atlas check` flags an entry for a concept the registry doesn't have, an empty phrase list, an empty
-phrase (one with no letter or digit), and a `doc` whose file doesn't resolve to a real file; a
-scoped `atlas check <paths…>` skips the doc check like the other reference checks. `loadConfig`
-refuses an entry with any key besides `phrases` and `doc`, so a `docs:` typo can't silently fall
-back to the default doc. Whether a phrase is apt is the curator's call.
+### CLI command summary
 
-**Keeping it up:** when a search misses and you later find the thing, add the words you searched
-with to that concept's phrases. Phrases come from how people describe the job, never from a test
-case's expected answer: a thesaurus tuned to its tests only teaches the tests.
+Every `atlas` subcommand and its key flags (global flags: `--root <dir>`, `--version`, `--help` or `help`; full details in [CLI reference](./docs/REFERENCE.md#cli-reference)):
 
-## Visualize
+| Command | Purpose | Key flags |
+| --- | --- | --- |
+| `init` | Detect languages and scaffold `.atlas/` | `--json` |
+| `stamp [targets...]` | Fill or replace `@kind`/`@partOf`/`@constructs` | `--write`, `--overwrite`, `--json` |
+| `check [targets...]` | Verify presence, vocab, doc refs, and thesaurus | `--warn-only`, `--json` |
+| `coverage` | Report annotation coverage, `@uses` buckets, unresolved captures | `--min <pct>`, `--ratchet`, `--update-baseline`, `--baseline <path>`, `--json` |
+| `graph` | Reverse indexes (`conceptToFiles`, `usesConsumers`, `fileToConcepts`, `docToConcepts`, `thesaurus`) | `--json` |
+| `centrality` | Rank concepts by consuming concepts; mark central ones | `--json` |
+| `query [predicate]` | Filter files by axis flags and/or JSON rule (`path`, `kind`, `partOf`, `uses`) | `--kind`, `--partOf`, `--uses`, `--path`, `--json` |
+| `generate` | Write deterministic `MAP.md` | `--stdout` |
+| `report` | Emit `COVERAGE.md` (Mermaid) and `atlas.html` (Cytoscape) | `--out <dir>`, `--md`, `--html`, `--stdout`, `--json` |
+| `hook read\|grep` | Claude Code `PostToolUse` hook reading stdin JSON | (silent on failure; `ATLAS_HOOK_DEBUG=1` logs errors) |
+| `setup` | Merge `Read` and `Grep` hooks into `.claude/settings.json` | `--yes`, `--json` |
 
-`atlas report` emits two artifacts:
+## Programmatic API
 
-- **`COVERAGE.md`**: a diffable, GitHub-native file with a totals table, a Mermaid coverage pie, a per-category
-  gap table (required `@kind`/`@partOf` gaps split from the `@uses` curation buckets), and a Mermaid
-  concept-dependency graph. Categories group by **effective concept** (a file's declared `@partOf`, or the
-  rules' *predicted* concept when unannotated), so you get a per-concept work plan even at 0% coverage.
-- **`atlas.html`**: a self-contained interactive graph ([Cytoscape.js](https://js.cytoscape.org/)):
-  concepts grouped by class (compound nodes), coloured by coverage; click a concept to drill into its file
-  list, click to highlight its dependencies (traverse). No build step: open it in a browser.
-
-## The annotation model
-
-| Question | Tag | Value | Notes |
-|----------|-----|-------|-------|
-| What is this? | `@kind` | closed enum | 1+, e.g. `entrypoint, route` (a role, not a layer) |
-| What is it part of? | `@partOf` | `class:name` concept(s) | membership; multi is normal |
-| What does it use? | `@uses` | `class:name` concept(s) | real dependencies only |
-| What does it build? | `@constructs` | factory output | constructors only |
-
-All axes are multi-valued (comma-separated on one line). `@atlas` opens the block.
-
-### Writing a block (for agents & humans)
-
-A top-of-file JSDoc block, above the imports (below a shebang if present):
+`@inixiative/atlas` exports its parser, comment-style table, registry inverter, cached graph loader (`cachedGraph`), centrality ranker, hook renderers, and Claude Code setup helpers; `@inixiative/atlas/config` exports the configuration builders used by `.atlas/config.ts`.
 
 ```ts
-/**
+import {
+  cachedGraph, conceptCentrality, type Graph, invert, parseAtlasBlock,
+  renderConceptMatches, renderNeighbourhood, styleFor,
+} from '@inixiative/atlas';
+import { CONCEPTS } from './.atlas/concepts.ts';
+
+const controllerPath = 'apps/api/src/modules/billing/controllers/invoiceController.ts';
+const controllerSource = `/**
  * @atlas
  * @kind controller
- * @partOf feature:billing, superadmin
+ * @partOf feature:billing
  * @uses primitive:authz, infrastructure:redis
  */
+export const createInvoice = () => {};
+`;
+
+const parsed = parseAtlasBlock(controllerSource, styleFor(controllerPath)!);
+// parsed?.kind -> ['controller'], parsed?.usesState -> 'values'
+const docsIndex = invert(CONCEPTS, 'docs');
+// docsIndex['BILLING.md'] -> ['feature:billing']
+
+// Load the repo's cached graph (returns `Graph | undefined`; undefined when no `.atlas/` exists)
+const atlasGraph: Graph | undefined = await cachedGraph(process.cwd());
+if (atlasGraph) {
+  const ranked = conceptCentrality(atlasGraph);
+  // ranked[0] -> { concept: 'infrastructure:redis', rank: 1, central: true, consumingConcepts: ['feature:billing', 'feature:tenancy', 'primitive:authz'], ... }
+  // ranked[1] -> { concept: 'primitive:authz', rank: 2, central: true, consumingConcepts: ['feature:billing', 'feature:tenancy'], ... }
+
+  const neighbourhood = renderNeighbourhood(
+    atlasGraph,
+    'packages/testing/src/factories/invoiceFactory.ts',
+  );
+  // includes 'factory, 1 of 1 factories in primitive:testFactories'
+
+  const grepHits = renderConceptMatches(atlasGraph, 'seeding.*invoices?');
+  // matches both feature:billing ("invoice" -> read: docs/BILLING.md)
+  // and primitive:testFactories ("seed an invoice" -> read: docs/TESTING.md#factories)
+}
 ```
 
-Rules of thumb:
-- **`@kind` is a ROLE, never a layer.** Use the file's role(s) from the vocab. Never put `feature`/`primitive`/`infrastructure` in `@kind`; those are concept *classes*, expressed via `@partOf`. A file can hold several roles (`constructor, registry`).
-- **`@partOf` is membership:** the concept(s) this file *composes* (remove it and the concept breaks). Multiple is normal and expected: a feature has **many** controllers/routes/**entrypoints**; a file can be part of a feature *and* a cross-cutting tag (`feature:inquiry, superadmin`). The reusable helpers that build something belong to it: `makeController` and the route-template helper services are all `@partOf primitive:routeTemplates`.
-- **`@uses` is a real dependency only:** a concept this file depends on but isn't part of, where someone reasoning about that concept's blast radius needs this file. Not every import. Skip incidental touches (one `db.x.update()` through the request context is not "using" the database). Write `@uses none` only after a human/agent looked and found no such dependency; otherwise omit the line (= uncurated).
-- **Validate names against the repo's `.atlas/`:** `@kind` ∈ `kinds.ts`; `@partOf`/`@uses` must name a concept that exists in `concepts.ts`.
-- **Prefer several broad-true tags over one narrow tag:** meaning emerges from the intersection of true edges, not from one hyper-specific label.
+### Complete export summary
 
-### `@uses` is never auto-stamped
+| Entry point / group | Exported values and types |
+| --- | --- |
+| `@inixiative/atlas/config` (also on `@inixiative/atlas`) | `defineConfig`, `partOfFor`, `isPartOfFor`; types `AtlasConfigInput`, `LoadedConfig`, `PartOfForDescriptor`, `ReferenceResolver`, `StampRule`, `TagValue` |
+| Parser & vocabulary | `parseAtlasBlock`, `locateAtlasBlock`, `DEFAULT_KINDS`; types `AtlasAnnotation`, `LocatedBlock`, `UsesState`, `DefaultKind` |
+| Registry & graph | `invert`, `conceptClass`, `conceptClasses`, `conceptCentrality`; types `ConceptEntry`, `ConceptRegistry`, `Thesaurus`, `ThesaurusEntry`, `Graph`, `ConceptCentrality` |
+| Comment syntax | `COMMENT_STYLES`, `COMMENT_TABLE`, `mergeCommentTable`, `entryFor`, `styleNameFor`, `styleFor`, `preambleEnd`; types `CommentStyle`, `CommentStyleName`, `CommentTable` |
+| Hooks & Claude setup | `findAtlasRoot`, `REACH_KINDS`, `renderNeighbourhood`, `renderConceptMatches`, `identifierToken`, `cachedGraph`, `GRAPH_CACHE_TTL_MS`, `HOOK_EVENTS`, `toAdditionalContext`, `runClaudeCodeHook`, `CLAUDE_SETTINGS`, `hookCommandFor`, `runnerFor`, `atlasHookEntry`, `mergeAtlasHooks`, `setupClaudeHooks`; types `AtlasLocation`, `CachedGraphOptions`, `HookEvent`, `HookRunner`, `SetupReport` |
 
-Absence is meaningful, so atlas leaves `@uses` out of stamping entirely:
+See [Programmatic API](./docs/REFERENCE.md#programmatic-api) for every function signature, option shape, and return type.
 
-- **no `@uses` line** = *uncurated* (nobody filled it in)
-- **`@uses none`** = *curated-empty* (a human looked; it has no real dependency)
-- **`@uses? x`** = *proposed* (a patcher suggestion awaiting acceptance)
+## Footprint
 
-`coverage` reports these as distinct buckets.
-
-## The patcher: `atlas stamp`
-
-Blanks are fillable on demand, in the `eslint --fix` shape. Always **dry-run by default**; pass
-`--write` to apply.
-
-- **Targeting:** the whole repo by default, or any number of files and folders (`src/`, `./src`, `.`),
-  each resolved against the repo root; a target that doesn't exist or lies outside it is an error.
-- **Additive (default):** fill only what's absent; never modify an existing tag; never touch `@uses`.
-- **Overwrite (`--overwrite`):** resync the derivable axes (`@kind`/`@partOf`) to the current
-  rules; **never** overwrites curated `@uses`. A `@atlas pin` block is exempt.
-
-## CI
-
-`atlas check` is the CI primitive. It exits non-zero on any problem, so wiring it in means
-running it in a workflow (no separate package needed). Copy-paste examples live in
-[`examples/ci/`](./examples/ci/): a full-repo GitHub Actions workflow with a `MAP.md` freshness
-gate, an incremental PR variant, and a pre-commit hook. The recommended rollout on an existing
-codebase is **warn-only → incremental enforcing → fully enforcing**:
-
-```bash
-atlas check --warn-only   # prints problems, never fails CI (rollout start)
-atlas check <paths…>      # enforce only the files a PR changes (skips registry-wide reference checks)
-atlas check               # enforce the whole repo
-```
-
-Gate **coverage** the same way, with a percentage floor or a ratchet that forbids regressions
-(ideal for a repo starting near 0%):
-
-```bash
-atlas coverage --min 80          # fail below 80% annotated
-atlas coverage --ratchet         # fail if unannotated count exceeds .atlas/coverage-baseline.json
-atlas coverage --update-baseline # record the current count (commit the baseline)
-```
-
-## Enforcement: existence, NOT correctness
-
-`atlas check` verifies annotations **exist and use valid vocabulary**: presence of a block, that
-`@kind` is in the vocab, that `@partOf`/`@uses` name a concept that exists, and that a
-concept's doc references resolve. It explicitly does **not** reconcile the import graph, judge
-whether a `@partOf` is true, or derive any status. Those are fool's errands that trade a
-clear structural guarantee for a fragile proxy.
+In `v0.6.0`: 3,564 lines (147 KiB) of production TypeScript across `src/` and `bin/atlas.ts`; 3,567 lines (137 KiB) across 22 test files in `test/*.test.ts` (282 tests, 765 assertions; `bun test` also loads 1 fixture file that declares no tests).
 
 ## License
 
