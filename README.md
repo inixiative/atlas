@@ -304,6 +304,10 @@ See [Programmatic API](./docs/REFERENCE.md#programmatic-api) for every function 
 
 In `v0.6.0`: 3,564 lines (147 KiB) of production TypeScript across `src/` and `bin/atlas.ts`; 3,567 lines (137 KiB) across 22 test files in `test/*.test.ts` (282 tests, 765 assertions; `bun test` also loads 1 fixture file that declares no tests).
 
+## Contributing
+
+Contributions are welcome. Read the [contributing guide](https://github.com/inixiative/.github/blob/main/CONTRIBUTING.md) before you open a pull request. Aron Greenspan and the inixiative project own all inixiative work, and merged contributions become theirs under the contributor agreement.
+
 ## License
 
 MIT
