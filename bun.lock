@@ -5,7 +5,7 @@
     "": {
       "name": "@inixiative/atlas",
       "dependencies": {
-        "@inixiative/json-rules": "^4.15.6",
+        "@inixiative/json-rules": "^4.15.7",
       },
       "devDependencies": {
         "@biomejs/biome": "2.5.2",
@@ -43,7 +43,7 @@
 
     "@inixiative/globals": ["@inixiative/globals@0.1.0", "", {}, "sha512-gTqS/6Wqw2hYDxtQ2aTZboaM0/g6OcnUxpMnyU7nnjTsZqgWxIx7moVNYmHyYdq0GrpP7APgR0ErmQAG0bJsdg=="],
 
-    "@inixiative/json-rules": ["@inixiative/json-rules@4.15.6", "", { "dependencies": { "@date-fns/tz": "^1.4.1", "@inixiative/field-map": "^0.3.0", "date-fns": "^4.4.0", "fastest-levenshtein": "^1.0.16", "re2js": "^2.11.0" }, "peerDependencies": { "@inixiative/globals": "^0.1.0", "@prisma/client": ">=6.0.0", "typescript": ">=6.0.0" }, "optionalPeers": ["@prisma/client", "typescript"] }, "sha512-8IhHSS3Ko4/stHB0ri6nwZDLIrjlYtLKRfnpCEAyJ2rI5fR5rRZQqYCa4BWIJ/aXbwdoq9vt9ofMJhRpxh2Slg=="],
+    "@inixiative/json-rules": ["@inixiative/json-rules@4.15.7", "", { "dependencies": { "@date-fns/tz": "^1.4.1", "@inixiative/field-map": "^0.3.0", "date-fns": "^4.4.0", "fastest-levenshtein": "^1.0.16", "re2js": "^2.11.0" }, "peerDependencies": { "@inixiative/globals": "^0.1.0", "@prisma/client": ">=6.0.0", "typescript": ">=6.0.0" }, "optionalPeers": ["@prisma/client", "typescript"] }, "sha512-A5BNNl8xcVyfJ+mQAY7lrBcM+vFCDZDAwhKSTf84gCv7SGnpqvrXyjjA1NryezUJgpLXQQsYTMPS1iIrAOo1vw=="],
 
     "@types/bun": ["@types/bun@1.4.4", "", { "dependencies": { "bun-types": "1.4.4" } }, "sha512-9wkRDXUXK124pEnAutE6n/l18j+i9GC5IAHK8TmX/2nlySETmky0OU6yL5U8pW1AoKh++AN9auDCr647BfurjQ=="],
 
