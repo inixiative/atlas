@@ -3,7 +3,7 @@ import type { Graph } from './graph.ts';
 
 // Central: the top quarter of a repo's concepts by rank, with at least two consuming concepts. A
 // rank, not a fixed count, because repos differ in size (template's most-used concept has 32
-// consuming concepts, Zealot's 18). Ties share a rank, so the quarter can hold more than a quarter
+// consuming concepts, another's 18). Ties share a rank, so the quarter can hold more than a quarter
 // of the concepts, and in a repo where many concepts have no consumers they all tie at one rank
 // that may fall inside it: the floor keeps those out. One consuming concept makes a dependency,
 // not a hub.
